@@ -1,0 +1,15 @@
+// node tools/render.mjs <outdir>: renders every piece and effect to WAV and prints levels.
+import fs from 'fs'; import { Engine, compile, wav } from '../docs/engine.js'; import { PIECES, EFFECTS } from '../docs/pieces.js';
+const out = process.argv[2], R8 = 48000, db = x => (20 * Math.log10(x + 1e-9)).toFixed(1).padStart(6);
+const stat = L => { let p = 0, s = 0, dc = 0; for (const x of L) { p = Math.max(p, Math.abs(x)); s += x * x; dc += x; } return `peak ${db(p)}  rms ${db(Math.sqrt(s / L.length))}  dc ${(dc / L.length).toFixed(3)}`; };
+const go = (e, sec) => { const L = new Float32Array(sec * R8 | 0), R = new Float32Array(L.length), t = process.hrtime.bigint(); e.render(L, R); return [L, R, Number(process.hrtime.bigint() - t) / 1e9 / sec]; };
+for (const p of PIECES) {
+  for (const x of p.voices) for (const k of ['y', 'when', 'note']) try { compile(x[k]); } catch (e) { console.log('BAD', p.name, x.name, k, e.message); process.exitCode = 1; }
+  let e = new Engine(R8); e.set(p); e.start(); const [L, R, c] = go(e, 60); fs.writeFileSync(`${out}/${p.name}.wav`, Buffer.from(wav(L, R, R8))); console.log(p.name.padEnd(12), stat(L), ` cpu ${(c * 100).toFixed(1)}%`);
+  e = new Engine(R8); e.set({ ...p, auto: false }); e.start(); const all = go(e, 14); fs.writeFileSync(`${out}/${p.name}-all.wav`, Buffer.from(wav(all[0], all[1], R8))); console.log('  everything', stat(all[0]), ` cpu ${(all[2] * 100).toFixed(1)}%`);
+  for (const x of p.voices) { const e = new Engine(R8); e.set({ ...p, auto: false, voices: p.voices.map(y => ({ ...y, on: y === x })) }); e.start(); const z = go(e, 14); fs.writeFileSync(`${out}/${p.name}-${x.name}.wav`, Buffer.from(wav(z[0], z[1], R8))); const S = Array.from({ length: 16 }, (_, i) => compile(x.when)(0, 55, i, 0, 0, 0) ? compile(x.note)(0, 55, i, 0, 0, 0) : '.'); console.log('  ' + x.name.padEnd(10), stat(z[0]), S.join(' ')); }
+}
+for (const x of EFFECTS) { const e = new Engine(R8); e.shoot(x.y, x.d); const [L, R] = go(e, x.d); fs.writeFileSync(`${out}/fx-${x.name.replace(' ', '-')}.wav`, Buffer.from(wav(L, R, R8))); console.log(x.name.padEnd(12), stat(L)); }
+for (const [s, want] of [['2+3*4', 14], ['2^3^2', 512], ['-2^2', -4], ['7 mod 4', 3], ['-1 mod 4', 3], ['2π', 2 * Math.PI], ['sum(k,1,4,k^2)', 30], ['sum(k,1,3,sum(m,1,2,k m))', 18], ['1/2 4', 2], ['fib(10)', 55], ['e^-1', 1 / Math.E], ['minor(7)', 12], ['2(3+1)', 8]]) { const g = compile(s)(0, 0, 0, 0, 0, 0); if (Math.abs(g - want) > 1e-9) { console.log('FAIL', s, g, want); process.exitCode = 1; } }
+for (const s of ['', 'sin(', 'alert(1)', 'constructor', 't.x', 'sum(t,1,3,t)', 'sum(k,1,64,sum(m,1,64,sin(k m)))', '[]', '"a"', 't;t', 'min(1)']) { try { compile(s); console.log('FAIL accepted', s); process.exitCode = 1; } catch (e) { if (!e.message) throw e; } }
+const pis = Array.from({ length: 48 }, (_, i) => FN_fib(i)); function FN_fib(i) { let a = 0, b = 1; while (i--) [a, b] = [b, (a + b) % 7]; return a; } console.log('Fibonacci mod 7 has period 16:', pis.every((x, i) => i < 16 || x === pis[i - 16]) && ![1, 2, 4, 8].some(d => pis.every((x, i) => i < d || x === pis[i - d])));
